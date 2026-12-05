@@ -1,0 +1,11 @@
+# For GPU on Windows, install torch from pytorch.org first, e.g.
+#   pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu129
+torch>=2.2
+numpy
+pandas
+xarray
+netCDF4
+h5netcdf
+scikit-learn
+matplotlib
+ipykernel
