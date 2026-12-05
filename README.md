@@ -41,7 +41,8 @@ This is a **spatiotemporal forecasting** problem: the answer depends on both *wh
 |---|---|
 | `Chlorophyll_CHL.ipynb` | My original ConvLSTM Encoder-Decoder in TensorFlow/Keras on the chlorophyll data |
 | `Untitled7adt.ipynb` | An earlier experiment with the same model on sea surface height (ADT) data |
-| `Compare_Models_PyTorch.ipynb` | **The comparison notebook.** ConvLSTM-ED vs GNN-LSTM vs GNN-LSTM Encoder-Decoder, all in PyTorch |
+| `Compare_Models_PyTorch.ipynb` | **The comparison notebook (version 2).** ConvLSTM-ED vs GNN-LSTM vs GNN-LSTM Encoder-Decoder, all in PyTorch, 3 seeds each |
+| `images/` | Charts and maps from the version 1 run |
 | `compare_models_pytorch.py` | The same code as a Python file (opens as cells in VS Code) |
 | `requirements.txt` | Libraries you need |
 
@@ -128,7 +129,7 @@ A **Graph Convolution (GCN)** layer then updates each node by mixing in informat
 
 **new features = ReLU( Â · X · W )**
 
-Here **X** is the node features, **W** is a learned weight matrix, and **Â** is the connection matrix, normalised so that nodes with more neighbours don't get unfairly loud.
+Here **X** is the node features, **W** is a learned weight matrix, and **Â** is the connection matrix. In version 2, Â simply **averages** each cell with its neighbours (every row adds up to 1), so a corner cell with 4 links and a middle cell with 9 links end up on the same scale.
 
 Why bother? On a regular grid like this one, a GCN and a convolution are similar. But the graph version opens the door to things a CNN can't easily do: connecting points by ocean currents instead of distance, dropping land or cloud pixels cleanly, or working with irregular stations. This comparison is the first step: does the graph idea hold up on a simple grid?
 
@@ -213,7 +214,7 @@ All four approaches see exactly the same thing:
 
 - Same data, same NaN handling, same 5-in / 15-out windows
 - Same **test set**: the last 20% of the time series, never seen during training
-- Same training setup: MSE loss, Adam with learning rate 1e-4, gradient clipping at 1.0, batch size 2, early stopping after 5 epochs without improvement
+- Same training setup for every model: MSE loss, Adam, gradient clipping at 1.0, the same batch size and the same early-stopping rule
 - Same metrics: MSE, MAE and R² for each of the 15 forecast days
 
 Two things I changed from my original notebook while building this:
@@ -227,18 +228,46 @@ Because of these changes, the ConvLSTM numbers from the new notebook won't exact
 
 ## Results
 
-**Original ConvLSTM-ED (Keras notebook):** R² of **0.8185 on day 1** and **0.5157 averaged over all 15 days**.
+### Version 1 (first PyTorch run, one seed)
 
-**Comparison (PyTorch):** *in progress.* I'll update this table after the full run.
+Settings: z-score normalisation, models predict the full map, Adam with learning rate 1e-4, batch size 2, early stopping after 5 epochs, seed 42. Trained on an RTX 4060 laptop GPU.
 
-| Model | Parameters | R² day 1 | R² day 15 | R² average | RMSE (mg/m³) |
-|---|---|---|---|---|---|
-| Persistence | 0 | | | | |
-| ConvLSTM-ED | ~319K | | | | |
-| GNN-LSTM | ~41K | | | | |
-| GNN-LSTM-ED | ~71K | | | | |
+| Model | Parameters | R² day 1 | R² day 15 | R² average | RMSE (mg/m³) | Training time |
+|---|---|---|---|---|---|---|
+| **GNN-LSTM-ED** | 70,977 | **0.860** | **0.392** | **0.529** | **0.0714** | 218 s |
+| GNN-LSTM | 40,591 | 0.844 | 0.387 | 0.507 | 0.0730 | 152 s |
+| ConvLSTM-ED | 318,721 | 0.847 | 0.338 | 0.492 | 0.0741 | 196 s |
+| Persistence | 0 | 0.860 | 0.046 | 0.301 | 0.0869 | - |
 
-The notebook saves everything you need to fill this in: `summary.csv`, `per_day_metrics.csv`, R²/MSE-per-day charts, training curves, and actual-vs-predicted maps for day 1 and day 15.
+![R² and MSE per forecast day, version 1](images/v1_metrics_per_day.png)
+
+**What I took from this:**
+
+- **The graph models won, and they're much smaller.** GNN-LSTM-ED had the best average R² (0.529) with 4.5× fewer parameters than the ConvLSTM. Even the simple GNN-LSTM beat the ConvLSTM on average.
+- **All three models are far better than persistence for longer forecasts.** By day 15, persistence is basically useless (R² 0.05), while the models still explain about 34–39% of the variation.
+- **But on day 1, no model beat persistence.** Chlorophyll changes slowly, so "tomorrow = today" is very hard to beat for the first day or two.
+- **The predicted maps are too smooth and have a frame around the edges.** You can see it below: the models get the big pattern right but lose fine detail, and there's a bright or dark border.
+- **Training stopped early (8–11 epochs) and training loss stayed far above validation loss.** That points to a few extreme bloom values dominating the loss.
+
+![Actual vs predicted, day 1](images/v1_maps_day1.png)
+![Actual vs predicted, day 15](images/v1_maps_day15.png)
+
+The differences between the three models are small (0.49 to 0.53) and come from a single run, so I can't call a clear winner from this alone.
+
+### Version 2 (current notebook)
+
+Each change targets one of the problems above:
+
+| Change | Why |
+|---|---|
+| **Predict the change from the last day** instead of the whole map. Each model starts out exactly equal to persistence and only learns what's different. | Day 1 no better than persistence; blurry maps |
+| **Log-transform chlorophyll** before normalising (metrics are still in mg/m³) | A few bloom spikes dominated training |
+| **Replicate padding** in the ConvLSTM, **neighbour averaging** in the graph | Frame around the edges of the maps |
+| **Learning rate 1e-3 that halves when progress stalls**, patience 10, up to 100 epochs, batch size 8 | Training stopped too early |
+| **3 random seeds per model**, reported as mean ± std | One run can't separate a real difference from luck |
+| **Skill vs persistence** chart, day by day | Shows clearly where each model adds value |
+
+Version 2 results: *running now, I'll add them here.*
 
 ---
 
@@ -262,13 +291,14 @@ The notebook saves everything you need to fill this in: `summary.csv`, `per_day_
 
 3. **Put the data file** `filtered6_8_51_53.nc` in the same folder.
 
-4. **Open `Compare_Models_PyTorch.ipynb` and run all cells.** The first line printed tells you whether it's using the GPU. To test quickly without the data file, set `USE_SYNTHETIC_DATA = True` at the top.
+4. **Open `Compare_Models_PyTorch.ipynb` and run all cells.** The first line printed tells you whether it's using the GPU. To test quickly without the data file, set `USE_SYNTHETIC_DATA = True` at the top. For a faster single run, set `SEEDS = [42]`.
+
+   Results go into `results/` (tables, charts, maps) and the trained weights into `saved_models/`.
 
 ---
 
 ## What I'd like to try next
 
-- Run each model with 3 different random seeds and report mean ± spread, so I know the differences are real and not luck
 - Build the graph from **correlation** between cells (or let the model learn it) instead of just physical neighbours
 - Try **graph attention (GAT)** instead of plain GCN, so the model decides which neighbours matter more
 - Use a longer input window (10 or 15 days) to see if more history helps the later forecast days
